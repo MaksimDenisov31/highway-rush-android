@@ -12,7 +12,7 @@ public final class GameEngine {
         public float z;
         public Obstacle(int lane, int kind, float z) { this.lane=lane; this.kind=kind; this.z=z; }
     }
-    public final ArrayList<Obstacle> obstacles = new ArrayList<>();
+    public final ArrayList<Obstacle> obstacles = new ArrayList<>(16);
     public State state = State.READY;
     public float x, distance, elapsed, scroll;
     public int targetLane;
@@ -59,10 +59,9 @@ public final class GameEngine {
     }
     private void spawnWave() {
         int freeLane=random.nextInt(3)-1;
-        // Select blocked lanes by explicit exclusion to always leave the chosen lane open.
-        ArrayList<Integer> blocked=new ArrayList<>();
-        for(int l=-1;l<=1;l++) if(l!=freeLane) blocked.add(l);
-        if (elapsed<12 || random.nextFloat()<.40f) blocked.remove(random.nextInt(2));
-        for(int l:blocked) obstacles.add(new Obstacle(l,random.nextInt(3),1f));
+        // No temporary collection/boxing during spawning; retain the same random sequence as 1.0.0.
+        int omitted=(elapsed<12 || random.nextFloat()<.40f)?random.nextInt(2):-1;
+        int index=0;
+        for(int l=-1;l<=1;l++)if(l!=freeLane){if(index!=omitted)obstacles.add(new Obstacle(l,random.nextInt(3),1f));index++;}
     }
 }

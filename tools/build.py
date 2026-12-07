@@ -23,7 +23,7 @@ run(jdk/'bin'/('javac'+exe),'-encoding','UTF-8','--release','8','-classpath',jar
 with zipfile.ZipFile(build/'classes.jar','w') as z:
  for f in classes.rglob('*.class'):z.write(f,f.relative_to(classes).as_posix())
 d8=tool('aapt2').parent/'lib/d8.jar'
-run(jdk/'bin'/('java'+exe),'-cp',d8,'com.android.tools.r8.D8','--lib',jar,'--min-api','26','--output',build,build/'classes.jar')
+run(jdk/'bin'/('java'+exe),'-cp',d8,'com.android.tools.r8.D8','--release','--lib',jar,'--min-api','26','--output',build,build/'classes.jar')
 with zipfile.ZipFile(build/'unsigned.apk','a',compression=zipfile.ZIP_DEFLATED) as z:z.write(build/'classes.dex','classes.dex')
 run(tool('zipalign'),'-f','4',build/'unsigned.apk',build/'aligned.apk')
 private=ROOT/'.tools';private.mkdir(exist_ok=True);config=private/'signing.json';key=private/'highway-rush-release.jks'

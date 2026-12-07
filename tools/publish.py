@@ -8,6 +8,7 @@ import urllib.error
 import base64
 import hashlib
 import urllib.parse
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,20 +61,23 @@ if '--init' in sys.argv:
     print('Public repository:',repo['html_url'])
     sys.exit()
 assert '--release' in sys.argv, 'Use --check, --init or --release'
+version=ET.parse(ROOT/'app/src/main/AndroidManifest.xml').getroot().get('{http://schemas.android.com/apk/res/android}versionName')
+tag='v'+version
 assert not git('status','--porcelain'), 'Commit reviewed source before publishing'
 git('push','-u','origin','main')
-if not git('tag','--list','v1.0.0'):git('tag','v1.0.0')
-git('push','origin','v1.0.0')
-try:release=api(REPO+'/releases/tags/v1.0.0')
+if not git('tag','--list',tag):git('tag',tag)
+assert git('rev-parse',tag)==git('rev-parse','HEAD'), 'Release tag points to another commit'
+git('push','origin',tag)
+try:release=api(REPO+'/releases/tags/'+tag)
 except urllib.error.HTTPError as error:
     if error.code!=404:raise
-    release=api(REPO+'/releases',{'tag_name':'v1.0.0','target_commitish':git('rev-parse','HEAD'),'name':'Highway Rush — Android 1.0.0','body':(ROOT/'docs/release-notes.md').read_text(encoding='utf-8'),'draft':False,'prerelease':False})
+    release=api(REPO+'/releases',{'tag_name':tag,'target_commitish':git('rev-parse','HEAD'),'name':'Highway Rush — Android '+version,'body':(ROOT/'docs/release-notes.md').read_text(encoding='utf-8'),'draft':False,'prerelease':False})
 existing={a['name'] for a in api(REPO+'/releases/'+str(release['id'])+'/assets')}
-for name in ['HighwayRush-Android-1.0.0.apk','SHA256SUMS.txt']:
+for name in ['HighwayRush-Android-'+version+'.apk','SHA256SUMS.txt']:
     if name not in existing:
         api(release['upload_url'].split('{')[0]+'?name='+urllib.parse.quote(name),(ROOT/'dist'/name).read_bytes(),binary=True)
     print('Published:',name)
-release=api(REPO+'/releases/tags/v1.0.0')
+release=api(REPO+'/releases/tags/'+tag)
 for asset in release['assets']:
     target=ROOT/'.tools'/('verified-'+asset['name'])
     command="[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p=[Console]::In.ReadToEnd()|ConvertFrom-Json; Invoke-WebRequest -UseBasicParsing -Uri $p.url -OutFile $p.target -ErrorAction Stop"

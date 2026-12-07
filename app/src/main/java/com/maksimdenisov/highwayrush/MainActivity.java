@@ -2,6 +2,7 @@ package com.maksimdenisov.highwayrush;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -19,14 +20,17 @@ public final class MainActivity extends Activity {
     private TextView score,bestLabel,speed;
     private Button pause,left,right;
     private SharedPreferences prefs;
+    private DisplayController displayController;
+    private boolean economy;
+    private long lastHudUpdate;
     private int best,displayedScore=-1;
     private GameEngine.State shownState;
     private final int white=0xfff5f4ed, muted=0xffa5b5c7, accent=0xffff724c;
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        prefs=getSharedPreferences("highway",MODE_PRIVATE);best=prefs.getInt("best",0);
+        prefs=getSharedPreferences("highway",MODE_PRIVATE);best=prefs.getInt("best",0);economy=prefs.getBoolean("economy",false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        root=new FrameLayout(this);root.setBackgroundColor(0xff101927);setContentView(root);
+        root=new FrameLayout(this);setContentView(root);
         root.setSystemUiVisibility(5894);
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int top=insets.getSystemWindowInsetTop(),bottom=insets.getSystemWindowInsetBottom();
@@ -34,6 +38,7 @@ public final class MainActivity extends Activity {
             v.setPadding(insets.getSystemWindowInsetLeft(),top,insets.getSystemWindowInsetRight(),bottom);return insets;
         });
         road=new RoadView(this,game);root.addView(road,new FrameLayout.LayoutParams(-1,-1));road.onTick=this::refresh;
+        displayController=new DisplayController(getWindow(),road,economy);
         LinearLayout hud=new LinearLayout(this);hud.setOrientation(LinearLayout.VERTICAL);hud.setPadding(dp(23),dp(17),dp(23),0);
         TextView brand=text("HIGHWAY / RUSH",13,muted);brand.setLetterSpacing(.18f);hud.addView(brand);
         LinearLayout stats=new LinearLayout(this);stats.setGravity(Gravity.CENTER_VERTICAL);
@@ -51,7 +56,8 @@ public final class MainActivity extends Activity {
         left.setContentDescription("Перестроиться влево");right.setContentDescription("Перестроиться вправо");
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(0,0,dp(7),0);controls.addView(left,lp);
         lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(dp(7),0,0,0);controls.addView(right,lp);
-        left.setOnClickListener(v->steer(-1));right.setOnClickListener(v->steer(1));footer.addView(controls);
+        left.setOnClickListener(v->steer(-1));right.setOnClickListener(v->steer(1));
+        immediateTouch(left);immediateTouch(right);footer.addView(controls);
         root.addView(footer,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         refresh();
     }
@@ -63,10 +69,21 @@ public final class MainActivity extends Activity {
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x45ffffff),shape(color,20),null));b.setStateListAnimator(null);b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);return b;
     }
     private void steer(int direction){game.steer(direction);}
+    private void immediateTouch(Button b){
+        // Act on press, not release; performClick preserves native accessibility actions.
+        b.setOnTouchListener((v,e)->{
+            if(!v.isEnabled())return false;
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){v.setPressed(true);v.performClick();}
+            else if(e.getActionMasked()==MotionEvent.ACTION_UP || e.getActionMasked()==MotionEvent.ACTION_CANCEL)v.setPressed(false);
+            return true;
+        });
+    }
     private void refresh(){
-        if(game.score()!=displayedScore){displayedScore=game.score();score.setText(displayedScore+" м");speed.setText((int)game.speed()+" км/ч   ·   "+displayedScore+" очков");}
+        boolean stateChanged=shownState!=game.state;
+        long now=SystemClock.uptimeMillis();
+        if((stateChanged || now-lastHudUpdate>=100) && game.score()!=displayedScore){lastHudUpdate=now;displayedScore=game.score();score.setText(displayedScore+" м");speed.setText((int)game.speed()+" км/ч   ·   "+displayedScore+" очков");}
         if(game.state==GameEngine.State.CRASHED && game.score()>best){best=game.score();prefs.edit().putInt("best",best).apply();}
-        if(shownState!=game.state){shownState=game.state;bestLabel.setText("РЕКОРД  "+best+" м");showState();}
+        if(stateChanged){shownState=game.state;bestLabel.setText("РЕКОРД  "+best+" м");showState();road.syncFrames();displayController.state(game.state==GameEngine.State.RUNNING,hasWindowFocus());}
     }
     private void showState(){
         if(overlay!=null){root.removeView(overlay);overlay=null;}
@@ -83,12 +100,15 @@ public final class MainActivity extends Activity {
         Button action=button(ready?"Поехали":paused?"Продолжить":"Ехать ещё",accent,0xff172335);
         LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(56));blp.topMargin=dp(23);overlay.addView(action,blp);
         action.setOnClickListener(v->{if(paused)game.resume();else game.start();refresh();});
+        Button smooth=button(economy?"Плавность: 60 FPS · экономия":"Плавность: максимум · авто",0xff293c53,white);smooth.setTextSize(14);
+        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,dp(46));slp.topMargin=dp(12);overlay.addView(smooth,slp);
+        smooth.setOnClickListener(v->{economy=!economy;prefs.edit().putBoolean("economy",economy).apply();displayController.economy(economy);smooth.setText(economy?"Плавность: 60 FPS · экономия":"Плавность: максимум · авто");});
         FrameLayout.LayoutParams card=new FrameLayout.LayoutParams(Math.min(getResources().getDisplayMetrics().widthPixels-dp(40),dp(360)),-2,Gravity.CENTER);card.bottomMargin=dp(16);root.addView(overlay,card);
         if(!ready)overlay.announceForAccessibility(paused?"Игра на паузе":"Заезд окончен. "+game.score()+" очков");
     }
-    @Override protected void onResume(){super.onResume();road.startFrames();}
-    @Override protected void onPause(){game.pause();refresh();road.stopFrames();super.onPause();}
-    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus&&road!=null){game.pause();refresh();}if(focus&&root!=null)root.setSystemUiVisibility(5894);}
+    @Override protected void onResume(){super.onResume();displayController.resume();road.startFrames();}
+    @Override protected void onPause(){game.pause();refresh();road.stopFrames();displayController.pause();super.onPause();}
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus&&road!=null){game.pause();refresh();}if(focus&&root!=null)root.setSystemUiVisibility(5894);if(displayController!=null)displayController.state(game.state==GameEngine.State.RUNNING,focus);}
     @Override public void onBackPressed(){if(game.state==GameEngine.State.RUNNING){game.pause();refresh();}else super.onBackPressed();}
     @Override public boolean onKeyDown(int key,KeyEvent event){
         if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_A){if(event.getRepeatCount()==0)steer(-1);return true;}

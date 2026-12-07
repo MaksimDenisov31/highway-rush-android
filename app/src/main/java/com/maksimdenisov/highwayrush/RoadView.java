@@ -1,43 +1,98 @@
 package com.maksimdenisov.highwayrush;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.*;
 import android.view.Choreographer;
 import android.view.View;
 
-/** Original vector scenery, rendered directly on the Android hardware canvas. */
+/** Cached scenery and sprites; the steady-state draw path creates no Java objects. */
 public final class RoadView extends View implements Choreographer.FrameCallback {
     final GameEngine game;
     private final Paint p=new Paint(3);
-    private final Path path=new Path();
+    private final Path path=new Path(), lightMarks=new Path(), darkMarks=new Path(), laneMarks=new Path();
     private final RectF rect=new RectF();
-    private boolean active;
-    private long previous;
-    private float h, horizon, bottom, visualTime;
-    private Shader sky;
+    private final Rect[] spriteSources={new Rect(),new Rect(),new Rect(),new Rect()};
+    private Bitmap scenery,atlas;
+    private boolean foreground,scheduled,heatLimited,lowDetail;
+    private final boolean lowMemory;
+    private long previous,lastDraw,qualityStart;
+    private int qualityFrames,lateFrames;
+    private float h,horizon,bottom,visualTime,targetRate=60;
+    private Shader sky,topShade,bottomShade;
     Runnable onTick;
-    RoadView(Context context, GameEngine game) { super(context); this.game=game; setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
-    void startFrames() { if(active)return; active=true;previous=0;Choreographer.getInstance().postFrameCallback(this); }
-    void stopFrames() { active=false;previous=0;Choreographer.getInstance().removeFrameCallback(this); }
-    @Override public void doFrame(long now) {
-        if(!active)return;
-        float dt=previous==0?0:Math.min(.05f,(now-previous)/1_000_000_000f);previous=now;
-        game.update(dt);visualTime+=dt;
-        if(onTick!=null)onTick.run();
-        invalidate();Choreographer.getInstance().postFrameCallback(this);
+    RoadView(Context context,GameEngine game) {
+        super(context);this.game=game;
+        lowMemory=context.getSystemService(ActivityManager.class).isLowRamDevice();lowDetail=lowMemory;
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
-    @Override protected void onSizeChanged(int w,int height,int oldw,int oldh) {
+    void startFrames(){foreground=true;syncFrames();}
+    void stopFrames(){foreground=false;cancelFrame();}
+    void syncFrames(){
+        if(foreground && game.state==GameEngine.State.RUNNING){
+            if(!scheduled){previous=0;lastDraw=0;qualityStart=0;qualityFrames=lateFrames=0;schedule();}
+        }else{cancelFrame();invalidate();}
+    }
+    private void schedule(){scheduled=true;Choreographer.getInstance().postFrameCallback(this);}
+    private void cancelFrame(){Choreographer.getInstance().removeFrameCallback(this);scheduled=false;previous=lastDraw=0;}
+    void setTargetRate(float hz,boolean hot){
+        if(Math.abs(targetRate-hz)>.01f){targetRate=hz;lastDraw=0;qualityStart=0;qualityFrames=lateFrames=0;}
+        heatLimited=hot;
+    }
+    @Override public void doFrame(long now){
+        // Keep scheduled true while running: state callbacks must not enqueue another frame.
+        if(!foreground || game.state!=GameEngine.State.RUNNING){scheduled=false;return;}
+        if(FramePolicy.shouldDraw(now,lastDraw,targetRate)){
+            float dt=previous==0?0:Math.min(.25f,(now-previous)/1_000_000_000f);
+            if(previous!=0 && !lowDetail){
+                qualityFrames++;if(dt>1.6f/Math.max(30,targetRate))lateFrames++;
+                if(qualityStart==0)qualityStart=now;
+                if(now-qualityStart>3_000_000_000L){
+                    // Shed decoration once per session, with hysteresis; leave gameplay and resolution intact.
+                    if(lateFrames>qualityFrames*.2f)lowDetail=true;
+                    qualityStart=now;qualityFrames=lateFrames=0;
+                }
+            }
+            previous=lastDraw=now;game.update(dt);visualTime+=dt;
+            if(onTick!=null)onTick.run();invalidate();
+        }
+        if(foreground && game.state==GameEngine.State.RUNNING)schedule();else scheduled=false;
+    }
+    @Override protected void onSizeChanged(int w,int height,int oldw,int oldh){
+        if(w<=0||height<=0)return;
         h=height*420f/w;horizon=h*.29f;bottom=h*.94f;
         sky=new LinearGradient(0,0,0,horizon,new int[]{0xff111c35,0xff463d60,0xffe6a183},null,Shader.TileMode.CLAMP);
+        topShade=new LinearGradient(0,0,0,145,0xb5101927,0x00101927,Shader.TileMode.CLAMP);
+        bottomShade=new LinearGradient(0,h-160,0,h,0x00101927,0xff101927,Shader.TileMode.CLAMP);
+        // Bound memory independently of a flagship's native resolution/aspect ratio.
+        int bw=Math.min(w,lowMemory?480:720);
+        float cap=lowMemory?600_000f:1_200_000f;
+        bw=Math.min(bw,(int)Math.sqrt(cap*w/height));
+        // Let RenderThread retire the prior bitmap rather than recycling an in-flight texture.
+        scenery=Bitmap.createBitmap(Math.max(1,bw),Math.max(1,Math.round(height*(float)bw/w)),Bitmap.Config.ARGB_8888);
+        Canvas cache=new Canvas(scenery);cache.scale(bw/420f,bw/420f);drawScenery(cache);scenery.prepareToDraw();
+        if(atlas==null){
+            int scale=lowMemory?2:3;atlas=Bitmap.createBitmap(96*scale*4,104*scale,Bitmap.Config.ARGB_8888);
+            Canvas a=new Canvas(atlas);a.scale(scale,scale);
+            for(int i=0;i<4;i++){
+                a.save();a.translate(i*96+48,86);
+                if(i==3)barrier(a,0,0,1);else car(a,0,0,1,i==0?0xffff603d:i==1?0xffe6c36b:0xff79a7b3,i==0);
+                a.restore();spriteSources[i].set(i*96*scale,0,(i+1)*96*scale,104*scale);
+            }
+            atlas.prepareToDraw();
+        }
     }
-    private float y(float z) { return horizon+(bottom-horizon)*(1-z)*(1-z); }
-    private float half(float z) { return 12+212*(1-z); }
-    private float lane(float l,float z) { return 210+l*half(z)*2/3; }
+    private float y(float z){return horizon+(bottom-horizon)*(1-z)*(1-z);}
+    private float half(float z){return 12+212*(1-z);}
+    private float lane(float l,float z){return 210+l*half(z)*2/3;}
     private void color(int c){p.setColor(c);p.setShader(null);p.setStyle(Paint.Style.FILL);}
     private void box(Canvas c,float x,float y,float w,float h,float r,int col){color(col);rect.set(x,y,x+w,y+h);c.drawRoundRect(rect,r,r,p);}
-    private void poly(Canvas c,int col,float... coords){color(col);path.reset();path.moveTo(coords[0],coords[1]);for(int i=2;i<coords.length;i+=2)path.lineTo(coords[i],coords[i+1]);path.close();c.drawPath(path,p);}
-    @Override protected void onDraw(Canvas c) {
-        c.save();c.scale(getWidth()/420f,getWidth()/420f);
+    // Used only while creating/resizing caches, never on a running frame.
+    private void poly(Canvas c,int col,float... coords){color(col);path.rewind();path.moveTo(coords[0],coords[1]);for(int i=2;i<coords.length;i+=2)path.lineTo(coords[i],coords[i+1]);path.close();c.drawPath(path,p);}
+    private void quad(Path dest,float ax,float ay,float bx,float by,float cx,float cy,float dx,float dy){
+        dest.moveTo(ax,ay);dest.lineTo(bx,by);dest.lineTo(cx,cy);dest.lineTo(dx,dy);dest.close();
+    }
+    private void drawScenery(Canvas c){
         p.setShader(sky);c.drawRect(0,0,420,h,p);p.setShader(null);
         color(0xffffd6a4);c.drawCircle(288,horizon-42,31,p);
         for(int i=0;i<5;i++) box(c,250,horizon-35+i*10,78,2+i,0,0xffb67d7c);
@@ -52,47 +107,56 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
         box(c,0,horizon,420,h,0,0xff243c44);
         poly(c,0xff34444d,198,horizon,222,horizon,448,bottom,-28,bottom);
         poly(c,0xff25303e,201,horizon,219,horizon,422,bottom,-2,bottom);
+
+        for(int side=-1;side<=1;side+=2)
+            poly(c,0xff8198a0,210+side*16,horizon+3,210+side*249,bottom-13,210+side*249,bottom-6,210+side*16,horizon+5);
+    }
+    @Override protected void onDraw(Canvas c){
+        if(scenery==null)return;
+        rect.set(0,0,getWidth(),getHeight());color(0xffffffff);c.drawBitmap(scenery,null,rect,p);
+        c.save();c.scale(getWidth()/420f,getWidth()/420f);
+        boolean lite=lowDetail||heatLimited;
+        lightMarks.rewind();darkMarks.rewind();laneMarks.rewind();
         float scroll=game.scroll;
-        // Depth strips and markings approach the camera continuously.
-        for(int i=0;i<30;i++) {
-            float z=(i/30f-scroll% (1f/30)+1)%1f;
-            float z2=Math.min(1,z+.016f), yy=y(z), yy2=y(z2), hw=half(z),hw2=half(z2);
-            poly(c,i%2==0?0xffe1b990:0xff485c67,210-hw-5,yy,210-hw2-3,yy2,210-hw2,yy2,210-hw,yy);
-            poly(c,i%2==0?0xffe1b990:0xff485c67,210+hw,yy,210+hw2,yy2,210+hw2+3,yy2,210+hw+5,yy);
+        // One path per paint instead of a separate draw call for every marking.
+        int edges=lite?20:30;
+        for(int i=0;i<edges;i++){
+            float z=(i/(float)edges-scroll%(2f/edges)+1)%1f,z2=Math.min(1,z+.48f/edges);
+            float yy=y(z),yy2=y(z2),hw=half(z),hw2=half(z2);
+            Path marks=i%2==0?lightMarks:darkMarks;
+            quad(marks,210-hw-5,yy,210-hw2-3,yy2,210-hw2,yy2,210-hw,yy);
+            quad(marks,210+hw,yy,210+hw2,yy2,210+hw2+3,yy2,210+hw+5,yy);
         }
-        for(int i=0;i<16;i++) {
-            float z=(i/16f-scroll%(1f/16)+1)%1f,z2=Math.min(1,z+.027f);
+        int dashes=lite?12:16;
+        for(int i=0;i<dashes;i++){
+            float z=(i/(float)dashes-scroll%(1f/dashes)+1)%1f,z2=Math.min(1,z+.43f/dashes);
             for(int side=-1;side<=1;side+=2){
                 float a=210+side*half(z)/3,b=210+side*half(z2)/3;
-                poly(c,0xffb7c3c4,a-1.6f*(1-z),y(z),b-.6f,y(z2),b+.6f,y(z2),a+1.6f*(1-z),y(z));
+                quad(laneMarks,a-1.6f*(1-z),y(z),b-.6f,y(z2),b+.6f,y(z2),a+1.6f*(1-z),y(z));
             }
         }
-        // Guardrails and regularly spaced roadside lamps.
-        for(int side=-1;side<=1;side+=2) {
-            poly(c,0xff8198a0,210+side*16,horizon+3,210+side*249,bottom-13,210+side*249,bottom-6,210+side*16,horizon+5);
-            for(int i=7;i>=0;i--) {
-                float z=(i/8f-scroll%(1f/8)+1)%1f,s=1-z,xx=210+side*(half(z)+30*s),yy=y(z),lh=105*s;
-                box(c,xx,yy-lh,2.5f*s,lh,1,0xff93a4ae);
-                box(c,xx-(side==1?23*s:0),yy-lh,25*s,2.5f*s,1,0xffaeb9bd);
-                box(c,xx-(side==1?23*s:-17*s),yy-lh+3*s,7*s,3*s,1,0xffffdda1);
-            }
+        color(0xffe1b990);c.drawPath(lightMarks,p);color(0xff485c67);c.drawPath(darkMarks,p);color(0xffb7c3c4);c.drawPath(laneMarks,p);
+        int lamps=lite?4:8;
+        for(int side=-1;side<=1;side+=2)for(int i=lamps-1;i>=0;i--){
+            float z=(i/(float)lamps-scroll%(1f/lamps)+1)%1f,s=1-z,xx=210+side*(half(z)+30*s),yy=y(z),lh=105*s;
+            box(c,xx,yy-lh,2.5f*s,lh,1,0xff93a4ae);
+            box(c,xx-(side==1?23*s:0),yy-lh,25*s,2.5f*s,1,0xffaeb9bd);
+            box(c,xx-(side==1?23*s:-17*s),yy-lh+3*s,7*s,3*s,1,0xffffdda1);
         }
-        for(int i=game.obstacles.size()-1;i>=0;i--) {
+        color(0xffffffff);
+        for(int i=game.obstacles.size()-1;i>=0;i--){
             GameEngine.Obstacle o=game.obstacles.get(i);if(o.z<-.1f)continue;
-            float s=(1-o.z)*1.12f;
-            if(o.kind==0) car(c,lane(o.lane,o.z),y(o.z),s,0xffe6c36b,false);
-            else if(o.kind==1) barrier(c,lane(o.lane,o.z),y(o.z),s);
-            else car(c,lane(o.lane,o.z),y(o.z),s,0xff79a7b3,false);
+            sprite(c,o.kind==0?1:o.kind==1?3:2,lane(o.lane,o.z),y(o.z),(1-o.z)*1.12f);
         }
-        float playerY=y(GameEngine.PLAYER_Z);
+        float playerY=y(GameEngine.PLAYER_Z),px=lane(game.x,GameEngine.PLAYER_Z);
         float bob=game.state==GameEngine.State.RUNNING?(float)Math.sin(visualTime*21)*.55f:0;
-        c.save();float px=lane(game.x,GameEngine.PLAYER_Z);
-        c.rotate((game.targetLane-game.x)*-7,px,playerY);
-        car(c,px,playerY+bob,1.08f,0xffff603d,true);c.restore();
-        // Gentle darkening under HUD and controls, leaving road centre clear.
-        p.setShader(new LinearGradient(0,0,0,145,0xb5101927,0x00101927,Shader.TileMode.CLAMP));c.drawRect(0,0,420,145,p);
-        p.setShader(new LinearGradient(0,h-160,0,h,0x00101927,0xff101927,Shader.TileMode.CLAMP));c.drawRect(0,h-160,420,h,p);p.setShader(null);
-        c.restore();
+        c.save();c.rotate((game.targetLane-game.x)*-7,px,playerY);sprite(c,0,px,playerY+bob,1.08f);c.restore();
+        p.setShader(topShade);c.drawRect(0,0,420,145,p);
+        p.setShader(bottomShade);c.drawRect(0,h-160,420,h,p);p.setShader(null);c.restore();
+    }
+    @Override public boolean isOpaque(){return true;}
+    private void sprite(Canvas c,int index,float x,float y,float s){
+        rect.set(x-48*s,y-86*s,x+48*s,y+18*s);c.drawBitmap(atlas,spriteSources[index],rect,p);
     }
     private void car(Canvas c,float x,float y,float s,int body,boolean player) {
         c.save();c.translate(x,y);c.scale(s,s);
