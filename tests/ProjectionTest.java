@@ -27,6 +27,15 @@ public final class ProjectionTest {
             }
         }
         check(RoadProjection.spriteScale(1,590)==0,"vanishing size at horizon");
+        check(RoadProjection.half(.1f)>220,"road fills most of the view at player depth");
+        check(RoadProjection.carScale(.1f,590)>1.3f,"player car is visibly larger");
+        float[][] carHull={{-18,-73},{18,-73},{-31,-45},{31,-45},{-33,0},{33,0}};
+        for(float span:new float[]{330,400,590,800})for(int lane=-1;lane<=1;lane++)for(int i=0;i<=200;i++){
+            float z=i/200f,s=RoadProjection.carScale(z,span),x=RoadProjection.lane(lane,z),y=RoadProjection.y(z,0,span);
+            for(float[] corner:carHull)check(Math.abs(x+corner[0]*s-210)<=RoadProjection.halfAt((y+corner[1]*s)/span)+.0002f,"enlarged car stays on asphalt");
+        }
+        float s=RoadProjection.carScale(.1f,590);
+        check(RoadProjection.lane(-1,.1f)-33*s>=0&&RoadProjection.lane(1,.1f)+33*s<=420,"outer player lanes remain fully visible");
         // A visible marker moves toward the camera continuously, including across old short-period boundaries.
         for(int count:new int[]{8,12,16,20,30})for(int index=0;index<count;index++){
             float previous=RoadProjection.phase(0,index,count);

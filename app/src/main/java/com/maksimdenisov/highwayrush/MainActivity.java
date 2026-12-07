@@ -18,7 +18,7 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private LinearLayout overlay,controls;
     private TextView score,bestLabel,speed;
-    private Button pause,left,right;
+    private Button pause,left,right,brake;
     private SharedPreferences prefs;
     private DisplayController displayController;
     private boolean economy;
@@ -43,21 +43,31 @@ public final class MainActivity extends Activity {
         TextView brand=text("HIGHWAY / RUSH",13,muted);brand.setLetterSpacing(.18f);hud.addView(brand);
         LinearLayout stats=new LinearLayout(this);stats.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout values=new LinearLayout(this);values.setOrientation(LinearLayout.VERTICAL);
-        score=text("0 м",34,white);score.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));values.addView(score);
-        bestLabel=text("РЕКОРД  "+best+" м",12,muted);values.addView(bestLabel);
+        score=text("0 очк.",34,white);score.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));values.addView(score);
+        bestLabel=text("РЕКОРД  "+best+" очк.",13,muted);values.addView(bestLabel);
         stats.addView(values,new LinearLayout.LayoutParams(0,-2,1));
         pause=button("II",0x70314156,white);pause.setContentDescription("Пауза");pause.setTextSize(20);
         stats.addView(pause,new LinearLayout.LayoutParams(dp(48),dp(48)));pause.setOnClickListener(v->{if(game.state==GameEngine.State.RUNNING){game.pause();refresh();}});
         hud.addView(stats);root.addView(hud,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
         LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);footer.setPadding(dp(22),0,dp(22),dp(22));
-        speed=text("ДАЛЬШЕ ЕДЕШЬ — БОЛЬШЕ ОЧКОВ",12,muted);speed.setGravity(Gravity.CENTER);speed.setPadding(0,0,0,dp(13));footer.addView(speed);
-        controls=new LinearLayout(this);
-        left=button("ВЛЕВО",0xcc293d52,white);right=button("ВПРАВО",0xcc293d52,white);
+        speed=text("",14,muted);speed.setLines(2);speed.setGravity(Gravity.CENTER);speed.setPadding(0,0,0,dp(13));footer.addView(speed);
+        controls=new LinearLayout(this);controls.setMotionEventSplittingEnabled(true);
+        left=button("ВЛЕВО",0xcc293d52,white);right=button("ВПРАВО",0xcc293d52,white);brake=button("Тормоз",0xff724a2c,0xffffe0ac);
+        left.setTextSize(14);right.setTextSize(14);brake.setTextSize(16);
         left.setContentDescription("Перестроиться влево");right.setContentDescription("Перестроиться вправо");
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(0,0,dp(7),0);controls.addView(left,lp);
-        lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(dp(7),0,0,0);controls.addView(right,lp);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(0,0,dp(5),0);controls.addView(left,lp);
+        lp=new LinearLayout.LayoutParams(0,dp(74),1.25f);lp.setMargins(dp(5),0,dp(5),0);controls.addView(brake,lp);
+        lp=new LinearLayout.LayoutParams(0,dp(74),1);lp.setMargins(dp(5),0,0,0);controls.addView(right,lp);
         left.setOnClickListener(v->steer(-1));right.setOnClickListener(v->steer(1));
         immediateTouch(left);immediateTouch(right);footer.addView(controls);
+        brake.setContentDescription("Притормозить. Удерживайте для снижения скорости");
+        brake.setOnClickListener(v->game.tapBrake());
+        brake.setOnTouchListener((v,e)->{
+            if(!v.isEnabled())return false;
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){v.setPressed(true);v.performClick();game.setBraking(true);}
+            else if(e.getActionMasked()==MotionEvent.ACTION_UP || e.getActionMasked()==MotionEvent.ACTION_CANCEL){v.setPressed(false);game.setBraking(false);}
+            return true;
+        });
         root.addView(footer,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         refresh();
     }
@@ -81,21 +91,26 @@ public final class MainActivity extends Activity {
     private void refresh(){
         boolean stateChanged=shownState!=game.state;
         long now=SystemClock.uptimeMillis();
-        if((stateChanged || now-lastHudUpdate>=100) && game.score()!=displayedScore){lastHudUpdate=now;displayedScore=game.score();score.setText(displayedScore+" м");speed.setText((int)game.speed()+" км/ч   ·   "+displayedScore+" очков");}
+        if(stateChanged || now-lastHudUpdate>=100){
+            lastHudUpdate=now;
+            if(game.score()!=displayedScore){displayedScore=game.score();score.setText(displayedScore+" очк.");}
+            speed.setText((int)game.speed()+" км/ч · "+(int)game.distance+" м\nМонеты: "+game.coinsCollected+" · Бонус: +"+game.bonusScore());
+        }
         if(game.state==GameEngine.State.CRASHED && game.score()>best){best=game.score();prefs.edit().putInt("best",best).apply();}
-        if(stateChanged){shownState=game.state;bestLabel.setText("РЕКОРД  "+best+" м");showState();road.syncFrames();displayController.state(game.state==GameEngine.State.RUNNING,hasWindowFocus());}
+        if(stateChanged){shownState=game.state;bestLabel.setText("РЕКОРД  "+best+" очк.");showState();road.syncFrames();displayController.state(game.state==GameEngine.State.RUNNING,hasWindowFocus());}
     }
     private void showState(){
         if(overlay!=null){root.removeView(overlay);overlay=null;}
         boolean running=game.state==GameEngine.State.RUNNING;
         left.setEnabled(running);right.setEnabled(running);left.setAlpha(running?1:.45f);right.setAlpha(running?1:.45f);pause.setVisibility(running?View.VISIBLE:View.INVISIBLE);
+        brake.setEnabled(running);brake.setAlpha(running?1:.45f);if(!running)brake.setPressed(false);
         if(running)return;
         overlay=new LinearLayout(this);overlay.setOrientation(LinearLayout.VERTICAL);overlay.setPadding(dp(25),dp(27),dp(25),dp(25));overlay.setGravity(Gravity.CENTER_HORIZONTAL);
         overlay.setBackground(shape(0xf219293e,26));overlay.setElevation(dp(16));
         boolean ready=game.state==GameEngine.State.READY,paused=game.state==GameEngine.State.PAUSED;
         TextView eyebrow=text(ready?"БЕСКОНЕЧНЫЙ ЗАЕЗД":paused?"МОЖНО ВЫДОХНУТЬ":"ЕЩЁ ОДНА ПОПЫТКА?",12,accent);eyebrow.setLetterSpacing(.1f);overlay.addView(eyebrow);
         TextView title=text(ready?"Твоя дорога.\nТвой рекорд.":paused?"Пауза":"Заезд окончен",30,white);title.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));title.setGravity(Gravity.CENTER);title.setPadding(0,dp(12),0,dp(12));overlay.addView(title);
-        String message=ready?"Объезжай машины и ограждения.\nДве кнопки. Три полосы.\nКаждый метр — одно очко.":paused?"Продолжишь, когда будешь готов.\nМашина подождёт.":game.score()+" метров · "+game.score()+" очков\nЛучший заезд: "+best+" м";
+        String message=ready?"Объезжай препятствия. Монеты: +25.\nУдерживай тормоз, чтобы замедлиться.\nСкорость: от 50 до 180 км/ч.":paused?"Продолжишь, когда будешь готов.\nТормоз помогает снизить скорость.":game.score()+" очков · "+(int)game.distance+" м\nМонеты: "+game.coinsCollected+" · Бонус: +"+game.bonusScore()+"\nРекорд: "+best+" очков";
         TextView desc=text(message,16,muted);desc.setGravity(Gravity.CENTER);desc.setLineSpacing(dp(5),1);overlay.addView(desc);
         Button action=button(ready?"Поехали":paused?"Продолжить":"Ехать ещё",accent,0xff172335);
         LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-1,dp(56));blp.topMargin=dp(23);overlay.addView(action,blp);
@@ -111,8 +126,10 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus&&road!=null){game.pause();refresh();}if(focus&&root!=null)root.setSystemUiVisibility(5894);if(displayController!=null)displayController.state(game.state==GameEngine.State.RUNNING,focus);}
     @Override public void onBackPressed(){if(game.state==GameEngine.State.RUNNING){game.pause();refresh();}else super.onBackPressed();}
     @Override public boolean onKeyDown(int key,KeyEvent event){
+        if(key==KeyEvent.KEYCODE_S || key==KeyEvent.KEYCODE_DPAD_DOWN){if(event.getRepeatCount()==0)game.tapBrake();game.setBraking(true);return true;}
         if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_A){if(event.getRepeatCount()==0)steer(-1);return true;}
         if(key==KeyEvent.KEYCODE_DPAD_RIGHT||key==KeyEvent.KEYCODE_D){if(event.getRepeatCount()==0)steer(1);return true;}
         return super.onKeyDown(key,event);
     }
+    @Override public boolean onKeyUp(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_S || key==KeyEvent.KEYCODE_DPAD_DOWN){game.setBraking(false);return true;}return super.onKeyUp(key,event);}
 }

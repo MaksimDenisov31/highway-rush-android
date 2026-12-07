@@ -31,7 +31,9 @@ public final class PerformanceProbe extends Instrumentation {
             };
             runOnMainSync(()->{
                 activity.getWindow().addOnFrameMetricsAvailableListener(listener,handler);
-                game.start();game.elapsed=80;
+                game.start();
+                for(int i=0;i<4000;i++){game.obstacles.clear();game.coins.clear();game.state=GameEngine.State.RUNNING;game.update(1f/120);}
+                game.elapsed=80;
                 // Sustained worst-speed traffic and steering; bypass crashes only inside this separate test harness.
                 road.onTick=()->{if(recording)callbacks++;if(game.state==GameEngine.State.CRASHED)game.state=GameEngine.State.RUNNING;game.targetLane=((int)game.elapsed/2)%3-1;refresh.run();};
                 refresh.run();

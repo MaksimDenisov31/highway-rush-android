@@ -12,7 +12,7 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
     private final Paint p=new Paint(3);
     private final Path path=new Path(), lightMarks=new Path(), darkMarks=new Path(), laneMarks=new Path(), roadClip=new Path();
     private final RectF rect=new RectF();
-    private final Rect[] spriteSources={new Rect(),new Rect(),new Rect(),new Rect()};
+    private final Rect[] spriteSources={new Rect(),new Rect(),new Rect(),new Rect(),new Rect()};
     private Bitmap scenery,atlas;
     private boolean foreground,scheduled,heatLimited,lowDetail;
     private final boolean lowMemory;
@@ -74,11 +74,11 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
         scenery=Bitmap.createBitmap(Math.max(1,bw),Math.max(1,Math.round(height*(float)bw/w)),Bitmap.Config.ARGB_8888);
         Canvas cache=new Canvas(scenery);cache.scale(bw/420f,bw/420f);drawScenery(cache);scenery.prepareToDraw();
         if(atlas==null){
-            int scale=lowMemory?2:3;atlas=Bitmap.createBitmap(96*scale*4,104*scale,Bitmap.Config.ARGB_8888);
+            int scale=lowMemory?2:3;atlas=Bitmap.createBitmap(96*scale*5,104*scale,Bitmap.Config.ARGB_8888);
             Canvas a=new Canvas(atlas);a.scale(scale,scale);
-            for(int i=0;i<4;i++){
+            for(int i=0;i<5;i++){
                 a.save();a.translate(i*96+48,86);
-                if(i==3)barrier(a,0,0,1);else car(a,0,0,1,i==0?0xffff603d:i==1?0xffe6c36b:0xff79a7b3,i==0);
+                if(i==4)coin(a);else if(i==3)barrier(a,0,0,1);else car(a,0,0,1,i==0?0xffff603d:i==1?0xffe6c36b:0xff79a7b3,i==0);
                 a.restore();spriteSources[i].set(i*96*scale,0,(i+1)*96*scale,104*scale);
             }
             atlas.prepareToDraw();
@@ -148,13 +148,24 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
         }
         color(0xffffffff);
         c.save();c.clipPath(roadClip);
-        for(int i=game.obstacles.size()-1;i>=0;i--){
-            GameEngine.Obstacle o=game.obstacles.get(i);if(o.z<-.1f)continue;
-            sprite(c,o.kind==0?1:o.kind==1?3:2,lane(o.lane,o.z),y(o.z),RoadProjection.spriteScale(o.z,bottom-horizon));
+        int oi=game.obstacles.size()-1,ci=game.coins.size()-1;
+        while(oi>=0 || ci>=0){
+            if(ci>=0 && (oi<0 || game.coins.get(ci).z>game.obstacles.get(oi).z)){
+                GameEngine.Coin coin=game.coins.get(ci--);if(coin.z<-.1f || coin.z>1)continue;
+                sprite(c,4,lane(coin.lane,coin.z),y(coin.z),RoadProjection.carScale(coin.z,bottom-horizon));
+            }else{
+                GameEngine.Obstacle o=game.obstacles.get(oi--);if(o.z<-.1f || o.z>1)continue;
+                float scale=o.kind==1?RoadProjection.spriteScale(o.z,bottom-horizon):RoadProjection.carScale(o.z,bottom-horizon);
+                sprite(c,o.kind==0?1:o.kind==1?3:2,lane(o.lane,o.z),y(o.z),scale);
+            }
         }
         float playerY=y(GameEngine.PLAYER_Z),px=lane(game.x,GameEngine.PLAYER_Z);
         float bob=game.state==GameEngine.State.RUNNING?(float)Math.sin(visualTime*21)*.55f:0;
-        c.save();c.rotate((game.targetLane-game.x)*-7,px,playerY);sprite(c,0,px,playerY+bob,RoadProjection.spriteScale(GameEngine.PLAYER_Z,bottom-horizon));c.restore();
+        c.save();c.rotate((game.targetLane-game.x)*-7,px,playerY);sprite(c,0,px,playerY+bob,RoadProjection.carScale(GameEngine.PLAYER_Z,bottom-horizon));c.restore();
+        if(game.coinFlash>0){
+            color(0xffffd66b);p.setAlpha((int)(255*game.coinFlash/.28f));p.setTextAlign(Paint.Align.CENTER);p.setTextSize(20);
+            c.drawText("+25",px,playerY-112-(.28f-game.coinFlash)*50,p);p.setAlpha(255);p.setTextAlign(Paint.Align.LEFT);
+        }
         c.restore();
         p.setShader(topShade);c.drawRect(0,0,420,145,p);
         p.setShader(bottomShade);c.drawRect(0,h-160,420,h,p);p.setShader(null);c.restore();
@@ -162,6 +173,13 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
     @Override public boolean isOpaque(){return true;}
     private void sprite(Canvas c,int index,float x,float y,float s){
         rect.set(x-48*s,y-86*s,x+48*s,y+18*s);c.drawBitmap(atlas,spriteSources[index],rect,p);
+    }
+    private void coin(Canvas c){
+        color(0x45071019);c.drawOval(-13,0,13,6,p);
+        color(0xffc48a24);c.drawOval(-15,-37,15,-5,p);
+        color(0xffffce4d);c.drawOval(-13,-37,13,-8,p);
+        color(0xffffed9b);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);c.drawOval(-9,-33,9,-12,p);p.setStyle(Paint.Style.FILL);
+        p.setTextAlign(Paint.Align.CENTER);p.setTextSize(12);c.drawText("25",0,-18,p);p.setTextAlign(Paint.Align.LEFT);
     }
     private void car(Canvas c,float x,float y,float s,int body,boolean player) {
         c.save();c.translate(x,y);c.scale(s,s);
