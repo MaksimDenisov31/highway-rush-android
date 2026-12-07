@@ -10,7 +10,7 @@ import android.view.View;
 public final class RoadView extends View implements Choreographer.FrameCallback {
     final GameEngine game;
     private final Paint p=new Paint(3);
-    private final Path path=new Path(), lightMarks=new Path(), darkMarks=new Path(), laneMarks=new Path();
+    private final Path path=new Path(), lightMarks=new Path(), darkMarks=new Path(), laneMarks=new Path(), roadClip=new Path();
     private final RectF rect=new RectF();
     private final Rect[] spriteSources={new Rect(),new Rect(),new Rect(),new Rect()};
     private Bitmap scenery,atlas;
@@ -61,6 +61,8 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
     @Override protected void onSizeChanged(int w,int height,int oldw,int oldh){
         if(w<=0||height<=0)return;
         h=height*420f/w;horizon=h*.29f;bottom=h*.94f;
+        float roadEnd=RoadProjection.halfAt((h-horizon)/(bottom-horizon));
+        roadClip.rewind();quad(roadClip,201,horizon,219,horizon,210+roadEnd,h,210-roadEnd,h);
         sky=new LinearGradient(0,0,0,horizon,new int[]{0xff111c35,0xff463d60,0xffe6a183},null,Shader.TileMode.CLAMP);
         topShade=new LinearGradient(0,0,0,145,0xb5101927,0x00101927,Shader.TileMode.CLAMP);
         bottomShade=new LinearGradient(0,h-160,0,h,0x00101927,0xff101927,Shader.TileMode.CLAMP);
@@ -82,9 +84,9 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
             atlas.prepareToDraw();
         }
     }
-    private float y(float z){return horizon+(bottom-horizon)*(1-z)*(1-z);}
-    private float half(float z){return 12+212*(1-z);}
-    private float lane(float l,float z){return 210+l*half(z)*2/3;}
+    private float y(float z){return RoadProjection.y(z,horizon,bottom-horizon);}
+    private float half(float z){return RoadProjection.half(z);}
+    private float lane(float l,float z){return RoadProjection.lane(l,z);}
     private void color(int c){p.setColor(c);p.setShader(null);p.setStyle(Paint.Style.FILL);}
     private void box(Canvas c,float x,float y,float w,float h,float r,int col){color(col);rect.set(x,y,x+w,y+h);c.drawRoundRect(rect,r,r,p);}
     // Used only while creating/resizing caches, never on a running frame.
@@ -105,11 +107,11 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
             for(int j=0;j<3;j++) if((i+j)%3!=0)box(c,bx+4,horizon-bh+5+j*8,3,2,0,0xffbda18b);
         }
         box(c,0,horizon,420,h,0,0xff243c44);
-        poly(c,0xff34444d,198,horizon,222,horizon,448,bottom,-28,bottom);
-        poly(c,0xff25303e,201,horizon,219,horizon,422,bottom,-2,bottom);
-
+        float end=RoadProjection.halfAt((h-horizon)/(bottom-horizon));
+        poly(c,0xff34444d,210-9*1.12f,horizon,210+9*1.12f,horizon,210+end*1.12f,h,210-end*1.12f,h);
+        color(0xff25303e);c.drawPath(roadClip,p);
         for(int side=-1;side<=1;side+=2)
-            poly(c,0xff8198a0,210+side*16,horizon+3,210+side*249,bottom-13,210+side*249,bottom-6,210+side*16,horizon+5);
+            poly(c,0xff8198a0,210+side*9*1.08f,horizon,210+side*end*1.08f,h,210+side*end*1.09f,h,210+side*9*1.09f,horizon);
     }
     @Override protected void onDraw(Canvas c){
         if(scenery==null)return;
@@ -121,36 +123,39 @@ public final class RoadView extends View implements Choreographer.FrameCallback 
         // One path per paint instead of a separate draw call for every marking.
         int edges=lite?20:30;
         for(int i=0;i<edges;i++){
-            float z=(i/(float)edges-scroll%(2f/edges)+1)%1f,z2=Math.min(1,z+.48f/edges);
+            float z=RoadProjection.phase(scroll,i,edges),z2=Math.min(1,z+.48f/edges);
             float yy=y(z),yy2=y(z2),hw=half(z),hw2=half(z2);
             Path marks=i%2==0?lightMarks:darkMarks;
-            quad(marks,210-hw-5,yy,210-hw2-3,yy2,210-hw2,yy2,210-hw,yy);
-            quad(marks,210+hw,yy,210+hw2,yy2,210+hw2+3,yy2,210+hw+5,yy);
+            quad(marks,210-hw*1.035f,yy,210-hw2*1.035f,yy2,210-hw2,yy2,210-hw,yy);
+            quad(marks,210+hw,yy,210+hw2,yy2,210+hw2*1.035f,yy2,210+hw*1.035f,yy);
         }
         int dashes=lite?12:16;
         for(int i=0;i<dashes;i++){
-            float z=(i/(float)dashes-scroll%(1f/dashes)+1)%1f,z2=Math.min(1,z+.43f/dashes);
+            float z=RoadProjection.phase(scroll,i,dashes),z2=Math.min(1,z+.43f/dashes);
             for(int side=-1;side<=1;side+=2){
                 float a=210+side*half(z)/3,b=210+side*half(z2)/3;
-                quad(laneMarks,a-1.6f*(1-z),y(z),b-.6f,y(z2),b+.6f,y(z2),a+1.6f*(1-z),y(z));
+                float wa=.007f*half(z),wb=.007f*half(z2);
+                quad(laneMarks,a-wa,y(z),b-wb,y(z2),b+wb,y(z2),a+wa,y(z));
             }
         }
         color(0xffe1b990);c.drawPath(lightMarks,p);color(0xff485c67);c.drawPath(darkMarks,p);color(0xffb7c3c4);c.drawPath(laneMarks,p);
         int lamps=lite?4:8;
         for(int side=-1;side<=1;side+=2)for(int i=lamps-1;i>=0;i--){
-            float z=(i/(float)lamps-scroll%(1f/lamps)+1)%1f,s=1-z,xx=210+side*(half(z)+30*s),yy=y(z),lh=105*s;
+            float z=RoadProjection.phase(scroll,i,lamps),s=RoadProjection.depth(z),xx=RoadProjection.x(side*1.16f,z),yy=y(z),lh=105*s;
             box(c,xx,yy-lh,2.5f*s,lh,1,0xff93a4ae);
             box(c,xx-(side==1?23*s:0),yy-lh,25*s,2.5f*s,1,0xffaeb9bd);
             box(c,xx-(side==1?23*s:-17*s),yy-lh+3*s,7*s,3*s,1,0xffffdda1);
         }
         color(0xffffffff);
+        c.save();c.clipPath(roadClip);
         for(int i=game.obstacles.size()-1;i>=0;i--){
             GameEngine.Obstacle o=game.obstacles.get(i);if(o.z<-.1f)continue;
-            sprite(c,o.kind==0?1:o.kind==1?3:2,lane(o.lane,o.z),y(o.z),(1-o.z)*1.12f);
+            sprite(c,o.kind==0?1:o.kind==1?3:2,lane(o.lane,o.z),y(o.z),RoadProjection.spriteScale(o.z,bottom-horizon));
         }
         float playerY=y(GameEngine.PLAYER_Z),px=lane(game.x,GameEngine.PLAYER_Z);
         float bob=game.state==GameEngine.State.RUNNING?(float)Math.sin(visualTime*21)*.55f:0;
-        c.save();c.rotate((game.targetLane-game.x)*-7,px,playerY);sprite(c,0,px,playerY+bob,1.08f);c.restore();
+        c.save();c.rotate((game.targetLane-game.x)*-7,px,playerY);sprite(c,0,px,playerY+bob,RoadProjection.spriteScale(GameEngine.PLAYER_Z,bottom-horizon));c.restore();
+        c.restore();
         p.setShader(topShade);c.drawRect(0,0,420,145,p);
         p.setShader(bottomShade);c.drawRect(0,h-160,420,h,p);p.setShader(null);c.restore();
     }

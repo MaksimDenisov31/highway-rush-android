@@ -7,6 +7,7 @@ import java.util.Random;
 public final class GameEngine {
     public enum State { READY, RUNNING, PAUSED, CRASHED }
     public static final float PLAYER_Z = .10f;
+    public static final float INITIAL_SPEED=70, MAX_SPEED=230;
     public static final class Obstacle {
         public final int lane, kind;
         public float z;
@@ -30,7 +31,8 @@ public final class GameEngine {
     public void pause() { if (state==State.RUNNING) state=State.PAUSED; }
     public void resume() { if (state==State.PAUSED) state=State.RUNNING; }
     public int score() { return (int)distance; }
-    public float speed() { return Math.min(160,70+elapsed*1.1f); }
+    public float speed() { return Math.min(MAX_SPEED,INITIAL_SPEED+elapsed*1.5f); }
+    public float roadSpeed() { return .20f*speed()/INITIAL_SPEED; }
     public void update(float seconds) {
         if (state!=State.RUNNING || !Float.isFinite(seconds) || seconds<=0) return;
         // Substeps prevent tunnelling during slow frames and make steering frame-rate independent.
@@ -41,7 +43,7 @@ public final class GameEngine {
     }
     private void tick(float dt) {
         elapsed+=dt;
-        float travel=dt*(.20f+(speed()-70)*.0018f);
+        float travel=dt*roadSpeed();
         distance+=speed()/3.6f*dt; scroll+=travel;
         float dx=targetLane-x;
         x+=Math.signum(dx)*Math.min(Math.abs(dx),dt*6.5f);

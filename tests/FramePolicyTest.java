@@ -44,7 +44,7 @@ public final class FramePolicyTest {
             for(int i=0;i<fps*120;i++){game.obstacles.clear();game.update(1f/fps);}
             if(reference==0)reference=game.distance;
             check(Math.abs(game.distance-reference)<2,"same distance at "+fps+" FPS");
-            check(game.speed()==160,"same maximum speed at "+fps+" FPS");
+            check(game.speed()==GameEngine.MAX_SPEED,"same maximum speed at "+fps+" FPS");
         }
         System.out.println("PASS: "+checks+" display/pacing/game-speed assertions");
     }

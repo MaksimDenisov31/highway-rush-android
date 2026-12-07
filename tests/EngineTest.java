@@ -39,8 +39,25 @@ public final class EngineTest {
                 lastSpawn=g.elapsed;
             }
         }
-        check(waves>1000,"long procedural race");check(g.speed()==160,"maximum speed capped");
+        check(waves>1000,"long procedural race");check(g.speed()==GameEngine.MAX_SPEED,"maximum speed capped");
         check(g.score()==(int)g.distance,"one metre one point");
+        g=fresh();float previousSpeed=g.speed(),previousRoad=g.roadSpeed();
+        check(previousSpeed==70,"gentle starting speed");
+        for(int seconds:new int[]{15,30,60,90,120}){
+            g.elapsed=seconds;
+            check(g.speed()>previousSpeed,"difficulty increases at "+seconds+" seconds");
+            check(g.roadSpeed()>previousRoad,"actual road and traffic accelerate at "+seconds+" seconds");
+            previousSpeed=g.speed();previousRoad=g.roadSpeed();
+        }
+        check(g.roadSpeed()>.6f,"late race is more than three times faster visually");
+        GameEngine early=fresh(),late=fresh();late.elapsed=100;
+        GameEngine.Obstacle earlyCar=new GameEngine.Obstacle(-1,0,.9f),lateCar=new GameEngine.Obstacle(-1,0,.9f);
+        early.obstacles.add(earlyCar);late.obstacles.add(lateCar);
+        for(int i=0;i<60;i++){early.update(1f/60);late.update(1f/60);}
+        check(late.scroll>early.scroll*3,"actual road displacement accelerates");
+        check(.9f-lateCar.z>(.9f-earlyCar.z)*3,"actual traffic approaches faster");
+        check(late.distance>early.distance*3,"actual distance scoring follows speed");
+        check((1-GameEngine.PLAYER_Z-.047f)/g.roadSpeed()>1.2f,"maximum speed retains visible reaction time");
         System.out.println("PASS: "+checks+" assertions, "+waves+" procedural waves");
     }
 }
